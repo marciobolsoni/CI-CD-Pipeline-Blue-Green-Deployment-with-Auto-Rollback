@@ -1,0 +1,86 @@
+version: 0.0
+os: linux
+files:
+  - source: /
+    destination: /var/www/myapp
+    overwrite: true
+
+file_exists_behavior: OVERWRITE
+
+permissions:
+  - object: /var/www/myapp
+    pattern: '**'
+    owner: nodejs
+    group: nodejs
+    mode: 755
+    type:
+      - directory
+  - object: /var/www/myapp
+    pattern: '*.js'
+    owner: nodejs
+    group: nodejs
+    mode: 644
+    type:
+      - file
+  - object: /var/www/myapp/scripts
+    pattern: '*.sh'
+    owner: root
+    group: root
+    mode: 755
+    type:
+      - file
+
+hooks:
+  # ── BeforeInstall: runs on the REPLACEMENT (Green) instances before files are copied
+  BeforeInstall:
+    - location: scripts/before_install.sh
+      timeout: 120
+      runas: root
+
+  # ── AfterInstall: runs after files are copied to Green instances
+  AfterInstall:
+    - location: scripts/after_install.sh
+      timeout: 180
+      runas: root
+
+  # ── ApplicationStart: start the application on Green instances
+  ApplicationStart:
+    - location: scripts/start_application.sh
+      timeout: 60
+      runas: nodejs
+
+  # ── ValidateService: verify the deployment is healthy BEFORE shifting traffic
+  ValidateService:
+    - location: scripts/validate_deployment.sh
+      timeout: 120
+      runas: root
+
+  # ── BeforeAllowTraffic: runs just before traffic is shifted to Green
+  BeforeAllowTraffic:
+    - location: scripts/before_allow_traffic.sh
+      timeout: 60
+      runas: root
+
+  # ── AfterAllowTraffic: runs after traffic is fully on Green (can alert, update metrics)
+  AfterAllowTraffic:
+    - location: scripts/after_allow_traffic.sh
+      timeout: 60
+      runas: root
+
+  # ── ApplicationStop: runs on ORIGINAL (Blue) instances before replacement starts
+  ApplicationStop:
+    - location: scripts/stop_application.sh
+      timeout: 60
+      runas: nodejs
+
+  # ── BeforeBlockTraffic: drain connections before Blue stops receiving traffic
+  BeforeBlockTraffic:
+    - location: scripts/before_block_traffic.sh
+      timeout: 120
+      runas: root
+
+  # ── AfterBlockTraffic: Blue has stopped receiving traffic; clean up if needed
+  AfterBlockTraffic:
+    - location: scripts/after_block_traffic.sh
+      timeout: 60
+      runas: root

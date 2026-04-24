@@ -1,0 +1,92 @@
+version: 0.2
+
+env:
+  parameter-store:
+    SONAR_TOKEN: /cicd/sonar-token
+  variables:
+    NODE_ENV: production
+    COVERAGE_THRESHOLD: "80"
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 18
+    commands:
+      - echo "Node version $(node --version)"
+      - echo "npm version $(npm --version)"
+      - npm install -g npm@latest
+      - npm install -g jest-junit
+
+  pre_build:
+    commands:
+      - echo "=== Security Audit ==="
+      - npm audit --audit-level moderate || true
+      - echo "=== Installing dependencies ==="
+      - npm ci
+      - echo "=== Pre-build checks done at $(date) ==="
+
+  build:
+    commands:
+      - echo "=== Running Tests with Coverage ==="
+      - npm test -- --coverage --ci --reporters=default --reporters=jest-junit
+      - echo "=== Checking Coverage Threshold ==="
+      - |
+        COVERAGE=$(cat coverage/coverage-summary.json | python3 -c "
+        import json, sys
+        data = json.load(sys.stdin)
+        total = data['total']
+        pct = total['lines']['pct']
+        print(pct)
+        ")
+        echo "Coverage: $COVERAGE%"
+        python3 -c "
+        coverage = float('$COVERAGE')
+        threshold = float('$COVERAGE_THRESHOLD')
+        if coverage < threshold:
+            print(f'FAIL: Coverage {coverage}% is below threshold {threshold}%')
+            exit(1)
+        else:
+            print(f'PASS: Coverage {coverage}% meets threshold {threshold}%')
+        "
+      - echo "=== Building Application ==="
+      - npm run build
+      - echo "=== Build completed at $(date) ==="
+
+  post_build:
+    commands:
+      - echo "=== Preparing deployment artifacts ==="
+      - cp appspec.yml dist/
+      - cp -r scripts/ dist/
+      - echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> dist/build-info.env
+      - echo "GIT_COMMIT=$CODEBUILD_RESOLVED_SOURCE_VERSION" >> dist/build-info.env
+      - echo "BUILD_ID=$CODEBUILD_BUILD_ID" >> dist/build-info.env
+      - echo "=== Artifact contents ==="
+      - ls -la dist/
+
+reports:
+  jest-junit-report:
+    files:
+      - 'junit.xml'
+    file-format: JUNITXML
+  jest-coverage-report:
+    files:
+      - 'coverage/lcov.info'
+    file-format: LCOV
+    base-directory: '.'
+
+artifacts:
+  base-directory: dist
+  files:
+    - '**/*'
+  exclude-paths:
+    - 'node_modules/**'
+    - 'src/**'
+    - 'tests/**'
+    - '*.test.js'
+    - '*.spec.js'
+  name: !Sub ${AppName}-build-${CODEBUILD_BUILD_NUMBER}
+
+cache:
+  paths:
+    - 'node_modules/**/*'
+    - '.npm/**/*'
